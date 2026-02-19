@@ -1,0 +1,341 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>X-RAY 텍스트 판독 (교실용 간단 · PIN · 교수잠금해제)</title>
+  <style>
+    :root{--bg:#0b0f17;--card:#11182a;--line:#223055;--text:#eaf0ff;--muted:#9aa6bf;}
+    body{margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,"Malgun Gothic",sans-serif;background:var(--bg);color:var(--text);}
+    .wrap{max-width:980px;margin:22px auto;padding:0 16px 60px;}
+    h1{font-size:20px;margin:0 0 8px;}
+    .sub{color:var(--muted);font-size:13px;line-height:1.55;margin-bottom:14px;}
+    .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px;margin-top:12px;}
+    .row{display:flex;gap:10px;flex-wrap:wrap;align-items:center;}
+    .btn{background:#1a2540;border:1px solid var(--line);color:var(--text);padding:10px 12px;border-radius:12px;cursor:pointer;font-weight:900}
+    .btn.primary{background:#2a3c6b;}
+    .btn.danger{background:#4a1f2a;}
+    .btn:disabled{opacity:.5;cursor:not-allowed;}
+    textarea,input{background:#0f1526;border:1px solid var(--line);border-radius:12px;color:var(--text);padding:12px;font-size:14px;line-height:1.55;}
+    textarea{width:100%;}
+    input{font-weight:900;}
+    .k{font-size:12px;color:var(--muted);margin-bottom:6px;}
+    .mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;}
+    .log{white-space:pre-wrap;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12.5px;}
+    .badge{display:inline-block;padding:6px 10px;border:1px solid var(--line);border-radius:999px;background:#0f1526;}
+    .tip{border:1px dashed var(--line);background:#0f1526;border-radius:12px;padding:10px 12px;}
+  </style>
+</head>
+<body>
+<div class="wrap">
+  <h1>X-RAY 텍스트 판독 (교실용 간단 · PIN · 교수잠금해제)</h1>
+  <div class="sub">
+    규칙(훈련용 단순화): <b>액체 100ml 초과</b>, <b>날 6cm 초과</b>, <b>리튬 160Wh 초과</b>는 기내 반입 제한.<br/>
+    입력 예시: <span class="mono">개장 검사: 액체 150ml 지퍼백 미확인 위탁, 배터리 200Wh 포기, 날 6.2cm 실측</span>
+  </div>
+
+  <div class="card">
+    <div class="row">
+      <span class="badge">역할: <b id="role">-</b></span>
+      <span class="badge">잠금: <b id="lock">-</b></span>
+      <span class="badge">점수: <b id="score">0</b></span>
+      <span class="badge">라운드: <b id="round">0</b></span>
+      <span class="badge">정확도: <b id="acc">-</b></span>
+    </div>
+
+    <div class="row" style="margin-top:10px;">
+      <span class="badge">이름</span>
+      <input id="name" placeholder="예: 홍길동" style="width:170px;" />
+      <button class="btn" id="saveName">저장</button>
+
+      <button class="btn primary" id="newRound">다음 라운드</button>
+      <button class="btn" id="ack">확인(루틴 완료)</button>
+
+      <button class="btn" id="profLogin">교수모드 전환</button>
+      <button class="btn danger" id="profUnlock" style="display:none;">교수 잠금해제</button>
+      <button class="btn" id="rePin" style="display:none;">PIN 재요구</button>
+
+      <button class="btn" id="reset">기록 초기화</button>
+    </div>
+
+    <div class="tip" style="margin-top:10px;">
+      <b>운영</b>: 학생은 라운드 판정 후 <span class="mono">[확인(루틴 완료)]</span>를 눌러야 다음 라운드가 열림. 교수는 <span class="mono">[교수 잠금해제]</span>로 즉시 풀 수 있음.
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="k">시나리오(텍스트 X-RAY 묘사)</div>
+    <textarea id="scenario" readonly rows="10">PIN 입력 후 [다음 라운드]로 시작</textarea>
+
+    <div class="row" style="margin-top:10px;">
+      <button class="btn" id="pass">통과</button>
+      <button class="btn danger" id="open">개장 검사</button>
+    </div>
+
+    <div id="openBox" style="display:none;margin-top:10px;">
+      <div class="k">개장 검사 입력(1줄)</div>
+      <input id="input" placeholder="예: 개장 검사: 액체 150ml 위탁, 배터리 Wh 확인, 날 6.2cm 실측" />
+      <div class="row" style="margin-top:10px;">
+        <button class="btn primary" id="judge">판정</button>
+        <button class="btn" id="cancel">취소</button>
+      </div>
+    </div>
+
+    <div class="k" style="margin-top:12px;">결과</div>
+    <div class="log" id="result">-</div>
+  </div>
+
+  <div class="card">
+    <div class="k">최근 기록</div>
+    <div class="log" id="hist">-</div>
+  </div>
+</div>
+
+<script>
+(() => {
+  // ======================
+  // ✅ 여기만 바꿔서 운영
+  // ======================
+  const CLASS_PIN = "4826"; // 학생용
+  const PROF_PIN  = "9900"; // 교수용
+  // ======================
+
+  const LS="xray_simple_classroom_pin_v1";
+  const SS_OK="xray_pin_ok_v1";
+  const SS_ROLE="xray_role_v1";
+
+  const el=id=>document.getElementById(id);
+
+  const state = (() => {
+    try { return Object.assign({name:"",round:0,score:0,played:0,locked:false,hist:[]}, JSON.parse(localStorage.getItem(LS)||"{}")); }
+    catch { return {name:"",round:0,score:0,played:0,locked:false,hist:[]}; }
+  })();
+  const save=()=>localStorage.setItem(LS, JSON.stringify(state));
+  const rnd = (a)=>a[Math.floor(Math.random()*a.length)];
+
+  function requirePin(force=false){
+    if(!CLASS_PIN) { sessionStorage.setItem(SS_OK,"1"); sessionStorage.setItem(SS_ROLE,"student"); return; }
+    if(!force && sessionStorage.getItem(SS_OK)==="1") return;
+
+    const entered = (prompt("수업 PIN 입력 (교수는 교수PIN)") || "").trim();
+    if(entered === PROF_PIN){
+      sessionStorage.setItem(SS_OK,"1");
+      sessionStorage.setItem(SS_ROLE,"prof");
+      return;
+    }
+    if(entered === CLASS_PIN){
+      sessionStorage.setItem(SS_OK,"1");
+      sessionStorage.setItem(SS_ROLE,"student");
+      return;
+    }
+    alert("PIN이 틀렸습니다.");
+    document.body.innerHTML="";
+    throw new Error("PIN blocked");
+  }
+
+  function role(){ return sessionStorage.getItem(SS_ROLE) || "student"; }
+
+  function setProfUI(){
+    const r = role();
+    el("role").textContent = r;
+    el("profUnlock").style.display = (r==="prof") ? "inline-block" : "none";
+    el("rePin").style.display = (r==="prof") ? "inline-block" : "none";
+  }
+
+  function lockUI(){
+    el("lock").textContent = state.locked ? "LOCK" : "OPEN";
+    el("newRound").disabled = state.locked && role()!=="prof";
+  }
+
+  function accuracy(){
+    if(!state.played) return "-";
+    return ((state.score/(state.played*10))*100).toFixed(1)+"%";
+  }
+
+  function render(){
+    el("name").value = state.name || "";
+    el("score").textContent = state.score;
+    el("round").textContent = state.round;
+    el("acc").textContent = accuracy();
+    el("hist").textContent = state.hist.slice(-10).reverse().join("\n") || "-";
+    setProfUI();
+    lockUI();
+    save();
+  }
+
+  // 시나리오 생성
+  function buildScenario(){
+    const profiles=["비즈니스 출장자","등산객","사진가","가족 여행객","캠핑족","미용/네일 이용객"];
+    const p=rnd(profiles);
+
+    // truth: 간단 규칙
+    const truth = { liquid:null, blade:null, battery:null, gas:false };
+    if(Math.random()<0.80) truth.liquid = rnd([80,90,110,150]);
+    if(Math.random()<0.55) truth.blade  = rnd([5.8,6.2,7.5]);
+    if(Math.random()<0.70) truth.battery = rnd([95,150,200,null]); // null=라벨가림
+    truth.gas = Math.random()<0.22;
+
+    const lines=[];
+    lines.push(`- 승객: ${p}`);
+    lines.push(`- X-RAY 묘사:`);
+    if(truth.liquid!=null){
+      const zip = Math.random()<0.6 ? "지퍼백 보임" : "지퍼백 안 보임";
+      lines.push(`  - 액체 용기 1개(${truth.liquid}ml 표기 흔적), ${zip}`);
+    } else lines.push(`  - 액체류는 뚜렷하지 않음`);
+    if(truth.battery===null){
+      lines.push(`  - 두툼한 배터리 팩 1개(라벨 일부 가림)`);
+    } else if(truth.battery!=null){
+      lines.push(`  - 직사각형 배터리 1개(${truth.battery}Wh 표기)`);
+    } else lines.push(`  - 배터리류는 일반 수준`);
+    if(truth.blade!=null){
+      lines.push(`  - 얇고 긴 금속 물체 1개(날 ${truth.blade}cm 추정)`);
+    } else lines.push(`  - 날 물품은 명확하지 않음`);
+    if(truth.gas){
+      lines.push(`  - 밸브 구조 금속 원통 1개(CO₂ 카트리지 유사)`);
+    } else lines.push(`  - 가스 카트리지 형태는 보이지 않음`);
+    lines.push(`  - 기타: 의류/케이블/파우치 등`);
+
+    const targets=[];
+    if(truth.liquid!=null && truth.liquid>100) targets.push("liquid");
+    if(truth.blade!=null && truth.blade>6.0) targets.push("blade");
+    if(truth.battery!=null && truth.battery>160) targets.push("battery");
+    if(truth.battery===null) targets.push("battery"); // 라벨 가림은 확인 포인트
+    if(truth.gas) targets.push("gas");
+
+    return {text:lines.join("\n"), truth, targets};
+  }
+
+  // 파싱(아주 단순)
+  function parse(input){
+    const s=String(input||"").toLowerCase();
+    const picks=[];
+    const has=(arr)=>arr.some(w=>s.includes(w));
+    if(has(["액체","향수","스프레이","ml"])) picks.push("liquid");
+    if(has(["가위","칼","날","커터","cm"])) picks.push("blade");
+    if(has(["배터리","보조배터리","리튬","wh","파워뱅크","배터리팩"])) picks.push("battery");
+    if(has(["가스","co2","카트리지","밸브"])) picks.push("gas");
+    return [...new Set(picks)];
+  }
+
+  function judge(action, picks, sc){
+    const t=new Set(sc.targets);
+    if(t.size===0){
+      const ok=(action==="PASS");
+      return {score: ok?10:7, note: ok?"클린백 → 통과 정답":"클린백인데 개장(효율 감점)"};
+    }
+    if(action==="PASS"){
+      return {score:0, note:`정답 포인트(${[...t].join(", ")}) 놓침 → 통과 오답`};
+    }
+    const p=new Set(picks);
+    const hit=[...p].filter(x=>t.has(x));
+    const miss=[...t].filter(x=>!p.has(x));
+    const extra=[...p].filter(x=>!t.has(x));
+    let score=6 + hit.length*2 - miss.length*1 - extra.length*1;
+    score=Math.max(0, Math.min(10, score));
+    return {score, note:`적중 ${hit.length} / 놓침 ${miss.length} / 과잉 ${extra.length} | 정답: ${[...t].join(", ")}`};
+  }
+
+  // runtime
+  let current=null;
+
+  // PIN 먼저
+  requirePin(false);
+
+  // 교수모드 전환은 항상 가능(버튼 항상 보임)
+  el("profLogin").onclick=()=>{
+    const entered = (prompt("교수 PIN 입력") || "").trim();
+    if(entered !== PROF_PIN){ alert("교수 PIN이 아닙니다."); return; }
+    sessionStorage.setItem(SS_OK,"1");
+    sessionStorage.setItem(SS_ROLE,"prof");
+    setProfUI();
+    lockUI();
+    alert("교수모드 활성화");
+  };
+
+  el("profUnlock").onclick=()=>{
+    if(role()!=="prof") return;
+    state.locked=false;
+    render();
+    alert("잠금 해제 완료(교수)");
+  };
+
+  el("rePin").onclick=()=>{
+    if(role()!=="prof") return;
+    sessionStorage.removeItem(SS_OK);
+    sessionStorage.removeItem(SS_ROLE);
+    alert("PIN 세션을 리셋했습니다. 다음 동작 시 PIN을 다시 묻습니다.");
+    // 즉시 재요구
+    requirePin(true);
+    render();
+  };
+
+  el("saveName").onclick=()=>{
+    state.name=(el("name").value||"").trim() || state.name || "익명";
+    render();
+  };
+
+  el("newRound").onclick=()=>{
+    if(state.locked && role()!=="prof"){
+      el("result").textContent="잠금 상태입니다. [확인(루틴 완료)] 후 진행하세요.";
+      return;
+    }
+    current=buildScenario();
+    state.round += 1;
+    el("scenario").value=current.text;
+    el("result").textContent="-";
+    el("openBox").style.display="none";
+    el("input").value="";
+    render();
+  };
+
+  el("reset").onclick=()=>{
+    localStorage.removeItem(LS);
+    location.reload();
+  };
+
+  el("ack").onclick=()=>{
+    state.locked=false;
+    render();
+  };
+
+  el("pass").onclick=()=>{
+    if(!current){ el("result").textContent="먼저 [다음 라운드]를 눌러 시작하세요."; return; }
+    const r=judge("PASS", [], current);
+    state.score += r.score;
+    state.played += 1;
+    state.locked = true; // ✅ 루틴 잠금
+    state.hist.push(`[${state.name||"익명"}|${role()}] R${state.round} PASS → ${r.score}/10 | ${r.note}`);
+    el("result").textContent = `${r.score}/10\n${r.note}\n\n(다음 라운드 전: 확인(루틴 완료) 필요)`;
+    render();
+  };
+
+  el("open").onclick=()=>{
+    if(!current){ el("result").textContent="먼저 [다음 라운드]를 눌러 시작하세요."; return; }
+    el("openBox").style.display="block";
+    el("input").focus();
+  };
+
+  el("cancel").onclick=()=>{
+    el("openBox").style.display="none";
+    el("input").value="";
+  };
+
+  el("judge").onclick=()=>{
+    if(!current) return;
+    const picks=parse(el("input").value);
+    const r=judge("OPEN", picks, current);
+    state.score += r.score;
+    state.played += 1;
+    state.locked = true; // ✅ 루틴 잠금
+    state.hist.push(`[${state.name||"익명"}|${role()}] R${state.round} OPEN(${picks.join(",")||"없음"}) → ${r.score}/10 | ${r.note}`);
+    el("result").textContent = `${r.score}/10\n지목: ${picks.join(", ")||"(없음)"}\n${r.note}\n\n(다음 라운드 전: 확인(루틴 완료) 필요)`;
+    el("openBox").style.display="none";
+    el("input").value="";
+    render();
+  };
+
+  render();
+})();
+</script>
+</body>
+</html>
